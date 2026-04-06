@@ -770,7 +770,7 @@ async def mkt_buy_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     user = query.from_user
     await get_or_create_user(user.id, user.username, user.first_name)
 
-    # Get listing info before buying (for channel update)
+    # Get listing info BEFORE buying (including channel_msg_id)
     from database.db import get_db, fetchone, fetchall
     async with get_db() as db:
         listing = await fetchone(db, "SELECT * FROM market_listings WHERE id = ?", (listing_id,))
@@ -779,11 +779,10 @@ async def mkt_buy_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ok, msg = await buy_from_market(user.id, listing_id)
     await query.answer(msg, show_alert=True)
     if ok and listing_info:
-        # Update channel message to "TERJUAL"
         buyer_name = user.first_name or user.username or "Farmer"
         await update_channel_listing_sold(
-            ctx.bot, listing_id, buyer_name,
-            listing_info["item"], listing_info["qty"],
+            ctx.bot, listing_info.get("channel_msg_id"),
+            buyer_name, listing_info["item"], listing_info["qty"],
             listing_info["price"], listing_info["seller_name"]
         )
         listings = await get_market_listings(0, 9)
@@ -800,7 +799,7 @@ async def confirm_buy_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     user = query.from_user
     await get_or_create_user(user.id, user.username, user.first_name)
 
-    # Get listing info before buying (for channel update)
+    # Get listing info BEFORE buying (including channel_msg_id)
     from database.db import get_db, fetchone
     async with get_db() as db:
         listing = await fetchone(db, "SELECT * FROM market_listings WHERE id = ?", (listing_id,))
@@ -810,8 +809,8 @@ async def confirm_buy_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if ok and listing_info:
         buyer_name = user.first_name or user.username or "Farmer"
         await update_channel_listing_sold(
-            ctx.bot, listing_id, buyer_name,
-            listing_info["item"], listing_info["qty"],
+            ctx.bot, listing_info.get("channel_msg_id"),
+            buyer_name, listing_info["item"], listing_info["qty"],
             listing_info["price"], listing_info["seller_name"]
         )
         await safe_edit(query, f"{msg}\n\nKembali ke menu utama:", main_menu_keyboard())
@@ -926,19 +925,12 @@ async def post_to_market_channel(bot, seller_name: str, item_key: str, qty: int,
         logger.error(f"Failed to post to market channel: {e}")
 
 
-async def update_channel_listing_sold(bot, listing_id: int, buyer_name: str, item_key: str, qty: int, price: int, seller_name: str):
+async def update_channel_listing_sold(bot, channel_msg_id: int, buyer_name: str, item_key: str, qty: int, price: int, seller_name: str):
     """Update the channel message to show listing is sold."""
     channel = await get_setting("market_channel")
-    if not channel:
+    if not channel or not channel_msg_id:
         return
     try:
-        # Get channel_msg_id
-        async with get_db() as db:
-            row = await fetchone(db, "SELECT channel_msg_id FROM market_listings WHERE id = ?", (listing_id,))
-            if not row or not row["channel_msg_id"]:
-                return
-            msg_id = row["channel_msg_id"]
-
         from game.data import get_item_emoji, get_item_name
         emoji = get_item_emoji(item_key)
         name = get_item_name(item_key)
@@ -951,9 +943,13 @@ async def update_channel_listing_sold(bot, listing_id: int, buyer_name: str, ite
             f"💵 Rp{price:,}/satuan (Total: Rp{total:,})\n\n"
             f"👤 Penjual: **{seller_name}**\n"
             f"🛒 Pembeli: **{buyer_name}**\n\n"
-            f"~~Listing ini sudah terjual~~"
+            f"_Listing ini sudah terjual_"
         )
-        await bot.edit_message_text(chat_id=channel, message_id=msg_id, text=text, parse_mode="Markdown")
+        # Edit text AND remove the buy button
+        await bot.edit_message_text(
+            chat_id=channel, message_id=channel_msg_id,
+            text=text, parse_mode="Markdown", reply_markup=None
+        )
     except Exception as e:
         logger.error(f"Failed to update channel listing: {e}")
 
